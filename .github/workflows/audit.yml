@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: 조사 실행
         run: node research/audit.js "${{ github.event.inputs.cells || '30' }}"
       - name: 결과 저장
