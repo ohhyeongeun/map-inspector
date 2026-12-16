@@ -15,15 +15,18 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: 조사 실행
+        env:
+          BUDGET_MIN: '120'
         run: node research/audit.js "${{ github.event.inputs.cells || '30' }}"
       - name: 결과 저장
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
