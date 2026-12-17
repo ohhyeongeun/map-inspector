@@ -5,28 +5,53 @@ on:
     inputs:
       cells:
         description: '도시별 표본 칸 수'
-        default: '30'
+        type: number
+        default: 30
   schedule:
     - cron: '0 3 1 * *'   # 매달 1일 12:00 (한국 시간)
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - name: 조사 실행
         env:
           BUDGET_MIN: '120'
-        run: node research/audit.js "${{ github.event.inputs.cells || '30' }}"
+          CELLS: ${{ github.event_name == 'schedule' && '30' || github.event.inputs.cells }}
+        run: |
+          [[ "$CELLS" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
+          node research/audit.js "$CELLS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: results
+          path: research/results/
+          if-no-files-found: error
+  save:
+    needs: audit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: true
+          ref: main
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: results
+          path: research/results
       - name: 결과 저장
-        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
