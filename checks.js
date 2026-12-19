@@ -27,6 +27,14 @@
   }
   function edgeDist(p, r) { let m = 1e9; for (let i = 0; i < r.length - 1; i++) m = Math.min(m, segDist(p, r[i], r[i + 1])); return m; }
   function deeplyInside(p, r) { return inside(p, r) && edgeDist(p, r) > 0.3; }
+  // 넓이 중심. 오목한 도형이면 중심이 밖에 있을 수 있어 그때는 쓰지 않는다.
+  function centroid(r) {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0; i < r.length - 1; i++) { const k = r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]; a += k; cx += (r[i][0] + r[i + 1][0]) * k; cy += (r[i][1] + r[i + 1][1]) * k; }
+    if (Math.abs(a) < 1e-12) return null;
+    const c = [cx / (3 * a), cy / (3 * a)];
+    return deeplyInside(c, r) ? c : null;
+  }
   function bbox(r) { let a = 1e18, b = 1e18, c = -1e18, d = -1e18; for (const [x, y] of r) { if (x < a) a = x; if (y < b) b = y; if (x > c) c = x; if (y > d) d = y; } return [a, b, c, d]; }
 
   /* GeoJSON → 도형 목록 */
@@ -62,7 +70,10 @@
     let lat0 = null, lon0 = null;
     for (const it of items) for (const r of it.rings) for (const c of r || []) { if (lat0 == null && c && c.length >= 2) { lat0 = +c[1]; lon0 = +c[0]; } }
     if (lat0 == null) return { polys: [], issues: [], total: 0 };
-    const kx = Math.cos(lat0 * Math.PI / 180) * 111320, ky = 110540;
+    // 위도 1도·경도 1도의 길이 (WGS84 타원체 급수). 예전 상수 110540은 대전·청주 위도에서 약 0.4% 짧았다.
+    const phi = lat0 * Math.PI / 180;
+    const ky = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi);
+    const kx = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
     const P = c => [(+c[0] - lon0) * kx, (+c[1] - lat0) * ky];
     const polys = items.map((it, fi) => ({ fi, id: it.id, props: it.props || {}, rings: it.rings.map(r => (r || []).map(P)), building: (it.props || {}).building != null }));
     const issues = [];
@@ -72,6 +83,7 @@
       const f = o[0], l = o[o.length - 1];
       if (f[0] !== l[0] || f[1] !== l[1]) { add('open', p, f, '첫 점과 끝 점이 달라 도형이 닫히지 않았어요.'); o.push(f); }
       p.bb = bbox(o);
+      p.c = centroid(o);
       for (const r of p.rings) {
         if (r.length < 4) continue;
         for (let i = 0; i < r.length - 1; i++) if (Math.hypot(r[i][0] - r[i + 1][0], r[i][1] - r[i + 1][1]) < 0.05) { add('dup', p, r[i], '같은 자리에 꼭짓점이 두 개 겹쳐 있어요.'); break; }
@@ -92,8 +104,9 @@
     }
     const anyB = polys.some(p => p.building);
     const cand = polys.filter(p => p.bb && (!anyB || p.building)).sort((a, b) => a.bb[0] - b.bb[0]);
-    let checks = 0;
-    for (let i = 0; i < cand.length && checks < 400000; i++) {
+    let checks = 0, truncated = false;
+    for (let i = 0; i < cand.length; i++) {
+      if (checks >= 400000) { truncated = true; break; }
       const A = cand[i];
       for (let j = i + 1; j < cand.length; j++) {
         const B = cand[j];
@@ -104,10 +117,13 @@
         for (let x = 0; x < ra.length - 1 && !at; x++) for (let y = 0; y < rb.length - 1; y++) if (cross(ra[x], ra[x + 1], rb[y], rb[y + 1])) { at = ra[x]; break; }
         if (!at) for (const v of ra) if (deeplyInside(v, rb)) { at = v; break; }
         if (!at) for (const v of rb) if (deeplyInside(v, ra)) { at = v; break; }
+        // 꼭짓점이 모두 상대 변 위에 있으면(똑같은 도형을 두 번 그린 경우) 위 두 검사로는 못 잡는다. 안쪽 점으로 한 번 더 본다.
+        if (!at && A.c && deeplyInside(A.c, rb)) at = A.c;
+        if (!at && B.c && deeplyInside(B.c, ra)) at = B.c;
         if (at) { const oid = B.id && ID.test(B.id) ? B.id : '다른 도형'; add('overlap', A, at, `${oid}와 겹쳐요. 맞닿는 벽을 한 선으로 정리해요.`); }
       }
     }
-    return { polys, issues, total: polys.length };
+    return { polys, issues, total: polys.length, truncated };
   }
 
   const api = { analyse, fromGeoJSON, fromOverpass, TYPES, ID };
